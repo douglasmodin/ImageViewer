@@ -18,14 +18,14 @@ pub fn loadQOI(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     switch (colorspace) {
         0 => image.colorspace = .sRGB,
         1 => image.colorspace = .RGBA,
-        else => return error.QOIInvalidColorspace,
+        else => return Image.ImageError.Invalid,
     }
 
     var pixels_filled = false;
 
     var pixel: Image.Pixel = .{};
 
-    var array: [64]Image.Pixel = [_]Image.Pixel{.{ .a = 0x00 }} ** 64;
+    var array: [64]Image.Pixel = @splat(Image.Pixel{ .a = 0x00 });
 
     while (!pixels_filled) {
         const byte = try reader.takeByte();
@@ -63,7 +63,7 @@ pub fn loadQOI(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                     },
                     0b11 => { // Read Run
                         const len = byte & 0x3F;
-                        if (len > 0xFC) return error.QOIInvalidRunLenght;
+                        if (len > 0xFC) return Image.ImageError.Invalid;
 
                         // We always append one pixel after the switch case, so here we only append len,
                         // even though the run should be interpreted as len + 1.
@@ -101,7 +101,7 @@ pub fn loadQOI(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
         u8,
         &end,
         &expected_end,
-    )) return error.QOIInvalidFormat;
+    )) return Image.ImageError.Invalid;
 
     return image;
 }

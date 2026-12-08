@@ -17,7 +17,7 @@ prefered_background: ?Pixel = null,
 pixels: std.ArrayList(Pixel) = .empty,
 
 const bmp_magic = .{ 'B', 'M' };
-const jpeg_magic = .{ 0xFF, 0xD8 }; // SOT (Start of Image) // Not Implemented yet
+const jpeg_magic = .{ 0xFF, 0xD8 }; // SOT (Start of Image)
 const ppmp3_magic = .{ 'P', '3' };
 const ppmp6_magic = .{ 'P', '6' };
 const qoi_magic = .{ 'q', 'o', 'i', 'f' };
@@ -98,7 +98,7 @@ pub fn loadFromMemory(allocator: std.mem.Allocator, bytes: []const u8) !Image {
 
     if (std.mem.eql(u8, &magic, &qoi_magic)) return try qoi.loadQOI(allocator, &reader);
     if (std.mem.eql(u8, &magic, &png_magic)) return try png.loadPNG(allocator, &reader);
-    if (std.mem.eql(u8, &magic, &riff_magic)) return error.UnsupportedFormatRIFF;
+    if (std.mem.eql(u8, &magic, &riff_magic)) return ImageError.UnsupportedFormat;
 
     return error.UnknownFormat;
 }

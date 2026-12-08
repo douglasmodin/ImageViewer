@@ -32,6 +32,18 @@ pub const HITTEST_RESIZE_LEFT = csdl.SDL_HITTEST_RESIZE_LEFT;
 
 pub const HINT_MAIN_CALLBACK_RATE = csdl.SDL_HINT_MAIN_CALLBACK_RATE;
 pub const HINT_RENDER_DRIVER = csdl.SDL_HINT_RENDER_DRIVER;
+
+pub const PropertiesID = csdl.SDL_PropertiesID;
+
+pub const PROP_TEXTURE_CREATE_FORMAT_NUMBER = csdl.SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER;
+pub const PROP_TEXTURE_CREATE_ACCESS_NUMBER = csdl.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER;
+pub const PROP_TEXTURE_CREATE_WIDTH_NUMBER = csdl.SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER;
+pub const PROP_TEXTURE_CREATE_HEIGHT_NUMBER = csdl.SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER;
+pub const PROP_TEXTURE_CREATE_COLORSPACE_NUMBER = csdl.SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER;
+
+pub const COLORSPACE_SRGB = csdl.SDL_COLORSPACE_SRGB;
+pub const COLORSPACE_SRGB_LINEAR = csdl.SDL_COLORSPACE_SRGB_LINEAR;
+
 pub const PIXELFORMAT_RGBX8888 = csdl.SDL_PIXELFORMAT_RGBX8888;
 pub const PIXELFORMAT_RGBA8888 = csdl.SDL_PIXELFORMAT_RGBA8888;
 pub const PIXELFORMAT_RGBA32 = csdl.SDL_PIXELFORMAT_RGBA32;
@@ -262,6 +274,18 @@ pub fn setRenderVSync(renderer: ?*Renderer, vsync: c_int) bool {
     return csdl.SDL_SetRenderVSync(renderer, vsync);
 }
 
+pub fn createProperties() PropertiesID {
+    return csdl.SDL_CreateProperties();
+}
+
+pub fn destroyProperties(props: PropertiesID) void {
+    csdl.SDL_DestroyProperties(props);
+}
+
+pub fn setNumberProperty(propertie: PropertiesID, name: [*c]const u8, number: c_int) bool {
+    return csdl.SDL_SetNumberProperty(propertie, name, number);
+}
+
 pub fn setHint(name: [*c]const u8, value: [*c]const u8) bool {
     return csdl.SDL_SetHint(name, value);
 }
@@ -276,6 +300,10 @@ pub fn createSurfaceFrom(width: usize, height: usize, format: PixelFormat, pixel
 
 pub fn createTexture(renderer: ?*Renderer, format: PixelFormat, access: TextureAccess, w: c_int, h: c_int) [*c]Texture {
     return csdl.SDL_CreateTexture(renderer, format, access, w, h);
+}
+
+pub fn createTextureWithProperties(renderer: ?*Renderer, props: PropertiesID) [*c]Texture {
+    return csdl.SDL_CreateTextureWithProperties(renderer, props);
 }
 
 pub fn destroyTexture(texture: [*c]Texture) void {

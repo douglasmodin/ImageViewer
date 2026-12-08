@@ -10,6 +10,9 @@ var background_image_data = @embedFile("resources/checker.png");
 var background_image: Image = undefined;
 var background_texture: ?*sdl.Texture = null;
 
+var preferred_background_data: std.ArrayList(Image.Pixel) = undefined;
+var preferred_background_texture: ?*sdl.Texture = null;
+
 var image: Image = undefined;
 var image_texture: ?*sdl.Texture = null;
 var image_rect: sdl.FRect = .{ .x = 0.0, .y = 0.0, .w = 0.0, .h = 0.0 };
@@ -38,7 +41,7 @@ fn initApp(io: std.Io, allocator: std.mem.Allocator, file_path: []const u8) !voi
         switch (e) {
             Image.ImageError.NotImplementedYet => break :blk try Image.loadFromMemory(allocator, error3),
             Image.ImageError.UnsupportedFormat => break :blk try Image.loadFromMemory(allocator, error2),
-            else => break :blk try Image.loadFromMemory(allocator, error1),
+            else => return error.Bla, //break :blk try Image.loadFromMemory(allocator, error1),
         }
     };
     defer image.pixels.deinit(allocator);
@@ -87,19 +90,54 @@ fn initApp(io: std.Io, allocator: std.mem.Allocator, file_path: []const u8) !voi
     window_width = @floatFromInt(@min(@max(image.width, 800), 1920));
     window_height = @floatFromInt(@min(@max(image.height, 600), 1000));
 
-    image_rect.w = @floatFromInt(image.width);
-    image_rect.h = @floatFromInt(image.height);
+    const diff_width = window_width - @as(f32, @floatFromInt(image.width));
+    const diff_height = window_height - @as(f32, @floatFromInt(image.height));
+
+    if (diff_width < 0 or diff_height < 0) {
+        if (diff_width < diff_height) {
+            image_rect.w = window_width;
+            image_rect.h = window_width * (window_height / window_width);
+        } else {
+            image_rect.w = window_height * (window_width / window_height);
+            image_rect.h = window_height;
+        }
+    } else {
+        image_rect.w = @floatFromInt(image.width);
+        image_rect.h = @floatFromInt(image.height);
+    }
 
     image_rect.x = (window_width - image_rect.w) / 2;
     image_rect.y = (window_height - image_rect.h) / 2;
 
-    window = sdl.createWindow(window_title, @intFromFloat(window_width), @intFromFloat(window_height), sdl.WINDOW_RESIZABLE | sdl.WINDOW_TRANSPARENT);
+    window = sdl.createWindow(window_title, @intFromFloat(window_width), @intFromFloat(window_height), sdl.WINDOW_RESIZABLE);
 
     renderer = sdl.createRenderer(window, "");
     _ = sdl.setRenderVSync(renderer, 1);
 
-    image_texture = sdl.createTexture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, @intCast(image.width), @intCast(image.height));
+    const props = sdl.createProperties();
+
+    _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_FORMAT_NUMBER, sdl.PIXELFORMAT_RGBA32);
+    _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_ACCESS_NUMBER, sdl.TEXTUREACCESS_STATIC);
+    _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_WIDTH_NUMBER, @intCast(image.width));
+    _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_HEIGHT_NUMBER, @intCast(image.height));
+
+    switch (image.colorspace) {
+        .RGBA => _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, sdl.COLORSPACE_SRGB_LINEAR),
+        .sRGB => _ = sdl.setNumberProperty(props, sdl.PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, sdl.COLORSPACE_SRGB),
+    }
+
+    image_texture = sdl.createTextureWithProperties(renderer, props);
     _ = sdl.setTextureScaleMode(image_texture, sdl.SCALEMODE_PIXELART);
+
+    sdl.destroyProperties(props);
+
+    if (image.prefered_background) |data| {
+        preferred_background_data = try .initCapacity(allocator, image.width * image.height * 4);
+        preferred_background_data.appendNTimesAssumeCapacity(data, image.width * image.height);
+        preferred_background_texture = sdl.createTexture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, @intCast(image.width), @intCast(image.height));
+        _ = sdl.updateTexture(preferred_background_texture, 0, preferred_background_data.items.ptr, @intCast(image.width * 4));
+        preferred_background_data.deinit(allocator);
+    }
 
     background_texture = sdl.createTexture(renderer, sdl.PIXELFORMAT_RGBA32, sdl.TEXTUREACCESS_STATIC, 64, 64);
 
@@ -169,13 +207,26 @@ fn render() void {
         }
     }
 
+    if (preferred_background_texture) |texture| {
+        _ = sdl.renderTextureRotated(renderer, texture, null, &image_rect, image_angle, null, sdl.FLIP_NONE);
+    }
+
     _ = sdl.renderTextureRotated(renderer, image_texture, null, &image_rect, image_angle, null, sdl.FLIP_NONE);
-    _ = sdl.renderRect(renderer, &image_rect);
+
+    _ = sdl.setRenderDrawColor(renderer, 0, 0, 0, 255);
+
+    if (image_angle == 90 or image_angle == 270) {
+        _ = sdl.renderRect(renderer, &.{ .x = image_rect.x + (image_rect.w / 2 - image_rect.h / 2), .y = image_rect.y + (image_rect.h / 2 - image_rect.w / 2), .w = image_rect.h, .h = image_rect.w });
+    } else {
+        _ = sdl.renderRect(renderer, &image_rect);
+    }
 
     _ = sdl.renderPresent(renderer);
 }
 
 fn quit() void {
+    sdl.destroyTexture(background_texture);
+    sdl.destroyTexture(preferred_background_texture);
     sdl.destroyTexture(image_texture);
     sdl.destroyRenderer(renderer);
     sdl.destroyWindow(window);

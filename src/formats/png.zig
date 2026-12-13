@@ -145,6 +145,8 @@ const PNG = struct {
     const interlace_pass_starts: [7]usize = .{ 0, 1, 2, 4, 8, 16, 32 };
     const interlace_pass_sizes_per_scanline: [7]usize = .{ 1, 1, 2, 2, 4, 4, 8 };
     const interlace_pass_scanlines: [7]usize = .{ 1, 1, 1, 2, 2, 4, 4 };
+    const interlace_pass_y_step: [7]usize = .{ 8, 8, 8, 4, 4, 2, 2 };
+    const interlace_pass_x_step: [7]usize = .{ 8, 8, 4, 4, 2, 2, 1 };
 };
 
 // https://www.w3.org/TR/2003/REC-PNG-20031110/#11IHDR
@@ -399,8 +401,9 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     image.pixels = try .initCapacity(allocator, width * height);
     errdefer allocator.free(image.pixels.items);
 
+    // The image is interlaced
     if (interlace_method == 1) {
-        std.debug.print("data: {any}\n", .{data});
+
         // Figure out how many blocks there are in the picture
         const block_width: usize = @divFloor((width + 7), 8);
         const block_height: usize = @divFloor((height + 7), 8);
@@ -416,7 +419,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
 
                 // For each block in the x axis, loop as many times as there are scanlines in one block on this particular pass
                 for (0..PNG.interlace_pass_scanlines[pass]) |block_row| {
-                    //const filter: u8 = data[b];
+                    const filter: u8 = data[b];
                     b += 1;
 
                     // For each block in the x axis, process all pixels in this scanline
@@ -427,8 +430,9 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                             const y: usize = block_y * 8 + @divTrunc(index, 8);
 
                             if (x > width or y > height) break;
-                            for (0..samples_per_color) |i| {
-                                filtered_data[(x + (y * width) * samples_per_color) + i] = data[b]; //try filterByte2(filtered_data, data[b], filter, i, x, y, samples_per_color);
+                            for (0..samples_per_color) |z| {
+                                const byte = try filterByte2(filtered_data, data[b], filter, pass, z, x, y, width, samples_per_color);
+                                filtered_data[(x * samples_per_color) + (y * width * samples_per_color) + z] = byte;
                                 b += 1;
                             }
                         }
@@ -436,6 +440,8 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                 }
             }
         }
+        
+        // Populate the image according to the filtered data
         for (0..height) |y| {
             for (0..width) |x| {
                 // Build pixel from decoded channels
@@ -448,25 +454,25 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                         pixel.b = val;
                     },
                     2 => {
-                        pixel.r = filtered_data[(x + (y * width) * samples_per_color) + 0];
-                        pixel.g = filtered_data[(x + (y * width) * samples_per_color) + 1];
-                        pixel.b = filtered_data[(x + (y * width) * samples_per_color) + 2];
+                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
                     },
                     3 => {
-                        pixel = palette[filtered_data[(x + (y * width) * samples_per_color)]];
+                        pixel = palette[filtered_data[x * samples_per_color + (y * width * samples_per_color)]];
                     },
                     4 => {
-                        const val = data[(x + (y * width) * samples_per_color)];
+                        const val = data[x * samples_per_color + (y * width * samples_per_color)];
                         pixel.r = val;
                         pixel.g = val;
                         pixel.b = val;
-                        pixel.a = data[(x + (y * width) * samples_per_color) + 1];
+                        pixel.a = data[x * samples_per_color + (y * width * samples_per_color) + 1];
                     },
                     6 => {
-                        pixel.r = filtered_data[(x + (y * width) * samples_per_color) + 0];
-                        pixel.g = filtered_data[(x + (y * width) * samples_per_color) + 1];
-                        pixel.b = filtered_data[(x + (y * width) * samples_per_color) + 2];
-                        pixel.a = filtered_data[(x + (y * width) * samples_per_color) + 3];
+                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
                     },
                     else => {},
                 }
@@ -582,50 +588,45 @@ fn filterByte(data: *[]u8, index: usize, filter: u8, width: usize, n_samples: us
     }
 }
 
-fn filterByte2(data: []u8, byte: u8, filter: u8, color_index: usize, x: usize, y: usize, n_samples: usize) !u8 {
-    const n = x % ((y * n_samples) + 1);
-    const m = @divFloor(x, (y * n_samples) + 1);
-    std.debug.print("{}\n", .{color_index});
+fn filterByte2(data: []u8, byte: u8, filter: u8, pass: usize, color_index: usize, x: usize, y: usize, img_w: usize, n_samples: usize) !u8 {
+    const nx: isize = @as(isize, @intCast(x)) - @as(isize, @intCast(PNG.interlace_pass_x_step[pass]));
+    const ny: isize = @as(isize, @intCast(y)) - @as(isize, @intCast(PNG.interlace_pass_y_step[pass]));
 
     switch (filter) {
         0 => {
             return byte;
         },
         1 => {
-            if (n > n_samples) {
-                return byte +% data[x - n_samples];
-            } else {
-                return byte;
-            }
+            if (nx < 0) return byte;
+
+            return byte +% data[@as(usize, @intCast(nx)) * n_samples + y * img_w * n_samples + color_index];
         },
         2 => {
-            if (m != 0) {
-                return byte +% data[x - (y * n_samples) - 1];
-            } else {
-                return byte;
-            }
+            if (ny < 0) return byte;
+
+            return byte +% data[x * n_samples + @as(usize, @intCast(ny)) * img_w * n_samples + color_index];
         },
         3 => {
-            if (n <= n_samples and m == 0) return byte;
+            if (nx < 0 and ny < 0) return byte;
 
             var prev: u8 = 0;
             var up: u8 = 0;
 
-            if (n > n_samples) prev = data[x - n_samples];
-            if (m != 0) up = data[x - (y * n_samples) - 1];
+            if (nx >= 0) prev = data[@as(usize, @intCast(nx)) + y * img_w * n_samples + color_index];
+            if (ny >= 0) up = data[x * n_samples + @as(usize, @intCast(ny)) * img_w * n_samples + color_index];
 
             return byte +% avg(prev, up);
         },
         4 => {
-            if (n <= n_samples and m == 0) return byte;
+            if (nx < 0 and ny < 0) return byte;
 
             var prev: u8 = 0;
             var up: u8 = 0;
             var prev_up: u8 = 0;
 
-            if (n > n_samples) prev = data[x - n_samples];
-            if (m != 0) up = data[x - (y * n_samples) - 1];
-            if (n > n_samples and m != 0) prev_up = data[x - (y * n_samples) - 1 - n_samples];
+            if (nx >= 0) prev = data[@as(usize, @intCast(nx)) * n_samples + y * img_w * n_samples + color_index];
+            if (ny >= 0) up = data[x * n_samples + @as(usize, @intCast(ny)) * img_w * n_samples + color_index];
+            if (nx >= 0 and ny >= 0) prev_up = data[@as(usize, @intCast(nx)) * n_samples + @as(usize, @intCast(ny)) * img_w * n_samples + color_index];
 
             return byte +% paeth(prev, up, prev_up);
         },

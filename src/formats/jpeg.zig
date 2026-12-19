@@ -380,7 +380,7 @@ pub fn loadJPEG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
             current_byte = try reader.takeByte();
 
             switch (JPEGMarker.as(current_byte)) {
-                .APP0, .APP1, .APP2, .APP14 => {
+                .APP0, .APP1, .APP2, .APP14, .APP15 => {
                     app0_encountered = true;
                     const len = try reader.takeInt(u16, .big);
                     for (0..len - 2) |_| {

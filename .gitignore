@@ -4,3 +4,4 @@
 *.ppm
 images/*
 build.bat
+viewer

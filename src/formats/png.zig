@@ -178,7 +178,8 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     var interlace_method: u8 = 0;
     var preffered_background: ?Image.Pixel = null;
     var gamma: ?f32 = null;
-    var transparent_color: ?Image.Pixel = null;
+    //var transparent_color: ?Image.Pixel = null;
+    var transparent_colors: [256]?Image.Pixel = @splat(null);
 
     var all_chunks_parsed = false;
     var total_chunks: usize = 0;
@@ -336,7 +337,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
 
                         const value = std.mem.readVarInt(u16, value_raw[0..], .big);
 
-                        transparent_color = Image.Pixel{ .r = @intCast(value), .g = @intCast(value), .b = @intCast(value) };
+                        transparent_colors[0] = Image.Pixel{ .r = @intCast(value), .g = @intCast(value), .b = @intCast(value) };
                     },
                     2 => {
                         if (chunk_data_lenght != 6) return Image.ImageError.Invalid;
@@ -349,18 +350,22 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                         const g = std.mem.readVarInt(u16, value_raw[2..4], .big);
                         const b = std.mem.readVarInt(u16, value_raw[4..6], .big);
 
-                        transparent_color = Image.Pixel{ .r = @intCast(r), .g = @intCast(g), .b = @intCast(b) };
+                        transparent_colors[0] = Image.Pixel{ .r = @intCast(r), .g = @intCast(g), .b = @intCast(b) };
                     },
                     3 => {
-                        if (chunk_data_lenght != 1) return Image.ImageError.Invalid;
+                        if (chunk_data_lenght >= palette_len) {
+                            std.debug.print("{}, {}\n", .{ palette_len, chunk_data_lenght });
+                            return Image.ImageError.Invalid;
+                        }
+                        for (0..chunk_data_lenght) |i| {
+                            var value_raw: [1]u8 = undefined;
+                            try reader.readSliceAll(value_raw[0..]);
+                            crc.update(value_raw[0..]);
 
-                        var value_raw: [1]u8 = undefined;
-                        try reader.readSliceAll(value_raw[0..]);
-                        crc.update(value_raw[0..]);
+                            const value = std.mem.readVarInt(u8, value_raw[0..], .big);
 
-                        const value = std.mem.readVarInt(u8, value_raw[0..], .big);
-
-                        transparent_color = palette[value];
+                            transparent_colors[i] = .{ .a = value };
+                        }
                     },
                     else => return Image.ImageError.Invalid,
                 }
@@ -376,7 +381,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
         const read_checksum = try reader.takeInt(u32, .big);
 
         if (read_checksum != calc_checksum) {
-            std.debug.print("{s}, checksum mismatch: read={x} calc={x}", .{ chunk_type_raw[0..], read_checksum, calc_checksum });
+            std.debug.print("{s}, checksum mismatch: read={x} calc={x}\n", .{ chunk_type_raw[0..], read_checksum, calc_checksum });
             return Image.ImageError.Invalid;
         }
     }
@@ -440,7 +445,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                 }
             }
         }
-        
+
         // Populate the image according to the filtered data
         for (0..height) |y| {
             for (0..width) |x| {
@@ -510,7 +515,14 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                         pixel.g = data[(row_index + 1) + (x * samples_per_color) + 1];
                         pixel.b = data[(row_index + 1) + (x * samples_per_color) + 2];
                     },
-                    3 => pixel = palette[data[(row_index + 1) + (x * samples_per_color) + 0]],
+                    3 => {
+                        const palette_index = data[(row_index + 1) + (x * samples_per_color) + 0];
+                        pixel = palette[palette_index];
+
+                        if (transparent_colors[palette_index]) |transparent_value| {
+                            pixel.a = transparent_value.a;
+                        }
+                    },
                     4 => {
                         const val = data[(row_index + 1) + (x * samples_per_color) + 0];
                         pixel.r = val;
@@ -533,8 +545,10 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                     pixel.b = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.b)) / 255, g));
                 }
 
-                if (transparent_color) |t| {
-                    if (pixel.r == t.r and pixel.g == t.g and pixel.b == t.b) pixel.a = 0;
+                if (color_type != 3) {
+                    if (transparent_colors[0]) |t| {
+                        if (pixel.r == t.r and pixel.g == t.g and pixel.b == t.b) pixel.a = 0;
+                    }
                 }
 
                 image.pixels.appendAssumeCapacity(pixel);

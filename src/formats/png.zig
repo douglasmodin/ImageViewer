@@ -353,10 +353,8 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                         transparent_colors[0] = Image.Pixel{ .r = @intCast(r), .g = @intCast(g), .b = @intCast(b) };
                     },
                     3 => {
-                        if (chunk_data_lenght >= palette_len) {
-                            std.debug.print("{}, {}\n", .{ palette_len, chunk_data_lenght });
-                            return Image.ImageError.Invalid;
-                        }
+                        if (chunk_data_lenght >= palette_len) return Image.ImageError.Invalid;
+
                         for (0..chunk_data_lenght) |i| {
                             var value_raw: [1]u8 = undefined;
                             try reader.readSliceAll(value_raw[0..]);
@@ -394,7 +392,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
 
     _ = try decompressor.reader.streamRemaining(&writer.writer);
 
-    var data = writer.written();
+    const data = writer.written();
 
     if (gamma) |g| {
         if (g == 0.45455) {
@@ -406,15 +404,15 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     image.pixels = try .initCapacity(allocator, width * height);
     errdefer allocator.free(image.pixels.items);
 
+    var filtered_data = try allocator.alloc(u8, width * height * samples_per_color);
+    defer allocator.free(filtered_data);
+
     // The image is interlaced
     if (interlace_method == 1) {
 
         // Figure out how many blocks there are in the picture
         const block_width: usize = @divFloor((width + 7), 8);
         const block_height: usize = @divFloor((height + 7), 8);
-
-        var filtered_data = try allocator.alloc(u8, width * height * samples_per_color);
-        defer allocator.free(filtered_data);
 
         // Run each pass in the Adam7 interlacing algorithm
         var b: usize = 0;
@@ -436,7 +434,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
 
                             if (x > width or y > height) break;
                             for (0..samples_per_color) |z| {
-                                const byte = try filterByte2(filtered_data, data[b], filter, pass, z, x, y, width, samples_per_color);
+                                const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width, samples_per_color, pass);
                                 filtered_data[(x * samples_per_color) + (y * width * samples_per_color) + z] = byte;
                                 b += 1;
                             }
@@ -445,167 +443,106 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                 }
             }
         }
-
-        // Populate the image according to the filtered data
-        for (0..height) |y| {
-            for (0..width) |x| {
-                // Build pixel from decoded channels
-                var pixel: Image.Pixel = .{};
-                switch (color_type) {
-                    0 => {
-                        const val = filtered_data[(x + (y * width) * samples_per_color) + 0];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                    },
-                    2 => {
-                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                    },
-                    3 => {
-                        pixel = palette[filtered_data[x * samples_per_color + (y * width * samples_per_color)]];
-                    },
-                    4 => {
-                        const val = data[x * samples_per_color + (y * width * samples_per_color)];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                        pixel.a = data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                    },
-                    6 => {
-                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
-                    },
-                    else => {},
-                }
-                image.pixels.appendAssumeCapacity(pixel);
-            }
-        }
     } else if (interlace_method == 0) {
+
         // First, filter all rows
         for (0..height) |y| {
             const row_index = ((y * width) * samples_per_color) + y;
             const filter = data[row_index];
 
             for (0..width) |x| {
-                for (0..samples_per_color) |i| {
-                    try filterByte(&data, (row_index + 1) + (x * samples_per_color) + i, filter, width, samples_per_color);
+                for (0..samples_per_color) |z| {
+                    const b = (row_index + 1) + (x * samples_per_color) + z;
+                    const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width, samples_per_color, null);
+                    filtered_data[(x * samples_per_color) + (y * width * samples_per_color) + z] = byte;
                 }
             }
         }
+    }
 
-        // Then build the image from filtered data
-        for (0..height) |y| {
-            const row_index = ((y * width) * samples_per_color) + y;
-            for (0..width) |x| {
-                var pixel = Image.Pixel{};
+    // Populate the image according to the filtered data
+    for (0..height) |y| {
+        for (0..width) |x| {
+            // Build pixel from decoded channels
+            var pixel: Image.Pixel = .{};
+            switch (color_type) {
+                0 => {
+                    const val = filtered_data[(x + (y * width) * samples_per_color) + 0];
+                    pixel.r = val;
+                    pixel.g = val;
+                    pixel.b = val;
+                },
+                2 => {
+                    pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                    pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                    pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                },
+                3 => {
+                    const palette_index = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
+                    pixel = palette[palette_index];
 
-                switch (color_type) {
-                    0 => {
-                        const val = data[(row_index + 1) + (x * samples_per_color) + 0];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                    },
-                    2 => {
-                        pixel.r = data[(row_index + 1) + (x * samples_per_color) + 0];
-                        pixel.g = data[(row_index + 1) + (x * samples_per_color) + 1];
-                        pixel.b = data[(row_index + 1) + (x * samples_per_color) + 2];
-                    },
-                    3 => {
-                        const palette_index = data[(row_index + 1) + (x * samples_per_color) + 0];
-                        pixel = palette[palette_index];
-
-                        if (transparent_colors[palette_index]) |transparent_value| {
-                            pixel.a = transparent_value.a;
-                        }
-                    },
-                    4 => {
-                        const val = data[(row_index + 1) + (x * samples_per_color) + 0];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                        pixel.a = data[(row_index + 1) + (x * samples_per_color) + 1];
-                    },
-                    6 => {
-                        pixel.r = data[(row_index + 1) + (x * samples_per_color) + 0];
-                        pixel.g = data[(row_index + 1) + (x * samples_per_color) + 1];
-                        pixel.b = data[(row_index + 1) + (x * samples_per_color) + 2];
-                        pixel.a = data[(row_index + 1) + (x * samples_per_color) + 3];
-                    },
-                    else => return Image.ImageError.Invalid,
-                }
-
-                if (gamma) |g| {
-                    pixel.r = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.r)) / 255, g));
-                    pixel.g = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.g)) / 255, g));
-                    pixel.b = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.b)) / 255, g));
-                }
-
-                if (color_type != 3) {
-                    if (transparent_colors[0]) |t| {
-                        if (pixel.r == t.r and pixel.g == t.g and pixel.b == t.b) pixel.a = 0;
+                    // .tRNS Chunk
+                    if (transparent_colors[palette_index]) |transparent_value| {
+                        pixel.a = transparent_value.a;
                     }
-                }
-
-                image.pixels.appendAssumeCapacity(pixel);
+                },
+                4 => {
+                    const val = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
+                    pixel.r = val;
+                    pixel.g = val;
+                    pixel.b = val;
+                    pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                },
+                6 => {
+                    pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                    pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                    pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                    pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                },
+                else => {},
             }
+
+            // .gAMa Chunck
+            if (gamma) |g| {
+                pixel.r = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.r)) / 255, g));
+                pixel.g = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.g)) / 255, g));
+                pixel.b = @intFromFloat(255 * std.math.pow(f64, @as(f64, @floatFromInt(pixel.b)) / 255, g));
+            }
+
+            // .tRNS
+            if (color_type != 3) {
+                if (transparent_colors[0]) |t| {
+                    if (pixel.r == t.r and pixel.g == t.g and pixel.b == t.b) pixel.a = 0;
+                }
+            }
+            image.pixels.appendAssumeCapacity(pixel);
         }
     }
 
     return image;
 }
 
-fn filterByte(data: *[]u8, index: usize, filter: u8, width: usize, n_samples: usize) !void {
-    const n = index % ((width * n_samples) + 1);
-    const m = @divFloor(index, (width * n_samples) + 1);
+fn filterByte(
+    data: []u8,
+    byte: u8,
+    filter: u8,
+    color_index: usize,
+    x: usize,
+    y: usize,
+    img_w: usize,
+    n_samples: usize,
+    opt_pass: ?usize,
+) !u8 {
+    var nx: isize = @intCast(x);
+    var ny: isize = @intCast(y);
 
-    switch (filter) {
-        0 => {},
-        1 => {
-            if (n > n_samples) data.*[index] +%= data.*[index - n_samples];
-        },
-        2 => {
-            if (m != 0) data.*[index] +%= data.*[index - (width * n_samples) - 1];
-        },
-        3 => {
-            if (n <= n_samples and m == 0) return;
-
-            var prev: u8 = 0;
-            var up: u8 = 0;
-
-            if (n > n_samples) prev = data.*[index - n_samples];
-            if (m != 0) up = data.*[index - (width * n_samples) - 1];
-
-            data.*[index] +%= avg(prev, up);
-        },
-        4 => {
-            if (n <= n_samples and m == 0) return;
-
-            var prev: u8 = 0;
-            var up: u8 = 0;
-            var prev_up: u8 = 0;
-
-            if (n > n_samples) prev = data.*[index - n_samples];
-            if (m != 0) up = data.*[index - (width * n_samples) - 1];
-            if (n > n_samples and m != 0) prev_up = data.*[index - (width * n_samples) - 1 - n_samples];
-
-            data.*[index] +%= paeth(prev, up, prev_up);
-        },
-        else => {
-            std.debug.print("Unknown filter: {}\n", .{filter});
-            return error.UnknownFilter;
-        },
+    if (opt_pass) |pass| {
+        nx = @as(isize, @intCast(x)) - @as(isize, @intCast(PNG.interlace_pass_x_step[pass]));
+        ny = @as(isize, @intCast(y)) - @as(isize, @intCast(PNG.interlace_pass_y_step[pass]));
+    } else {
+        nx = nx - 1;
+        ny = ny - 1;
     }
-}
-
-fn filterByte2(data: []u8, byte: u8, filter: u8, pass: usize, color_index: usize, x: usize, y: usize, img_w: usize, n_samples: usize) !u8 {
-    const nx: isize = @as(isize, @intCast(x)) - @as(isize, @intCast(PNG.interlace_pass_x_step[pass]));
-    const ny: isize = @as(isize, @intCast(y)) - @as(isize, @intCast(PNG.interlace_pass_y_step[pass]));
-
     switch (filter) {
         0 => {
             return byte;

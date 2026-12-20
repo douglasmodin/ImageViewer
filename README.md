@@ -29,9 +29,12 @@ The Image Library:
 * More support for formats
 * More metadata loading and handling.
 * PNG: Support for BitDepth of 1, 2, 4 and 16
-* PNG: Support for Interlacing
+* PNG: Support for Interlacing (DONE)
 * JPEG: Support for Progressive loading.
 
 SDL Bindings:
 * Just alot of cleanup
 * Better concepts for Zig bindings, right now, just calling to C.
+
+## Known issues
+* The application on linux (tested with wayland) running with Vsync is not performing well for some reason. Disableing Vsync fixes the problem, but busy-loops the GPU (not preferable).

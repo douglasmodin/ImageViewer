@@ -563,7 +563,7 @@ fn filterByte(
             var prev: u8 = 0;
             var up: u8 = 0;
 
-            if (nx >= 0) prev = data[@as(usize, @intCast(nx)) + y * img_w * n_samples + color_index];
+            if (nx >= 0) prev = data[@as(usize, @intCast(nx)) * n_samples + y * img_w * n_samples + color_index];
             if (ny >= 0) up = data[x * n_samples + @as(usize, @intCast(ny)) * img_w * n_samples + color_index];
 
             return byte +% avg(prev, up);

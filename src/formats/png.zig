@@ -467,7 +467,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
             var pixel: Image.Pixel = .{};
             switch (color_type) {
                 0 => {
-                    const val = filtered_data[(x + (y * width) * samples_per_color) + 0];
+                    const val = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
                     pixel.r = val;
                     pixel.g = val;
                     pixel.b = val;

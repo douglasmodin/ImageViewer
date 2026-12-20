@@ -213,16 +213,18 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                 height = std.mem.readVarInt(u32, chunk[4..8], .big);
                 bit_depth = chunk[8];
 
-                if (bit_depth != 8) return Image.ImageError.NotImplementedYet;
+                if (bit_depth != 8 and bit_depth != 16) {
+                    return Image.ImageError.NotImplementedYet;
+                }
 
                 color_type = chunk[9];
 
                 samples_per_color = smp: switch (color_type) {
-                    0 => break :smp 1, // Grayscale
-                    2 => break :smp 3, // RGB
+                    0 => if (bit_depth == 8) break :smp 1 else break :smp 2, // Grayscale
+                    2 => if (bit_depth == 8) break :smp 3 else break :smp 6, // RGB
                     3 => break :smp 1, // Palette
-                    4 => break :smp 2, // Grayscale + alpha
-                    6 => break :smp 4, // RGBA
+                    4 => if (bit_depth == 8) break :smp 2 else break :smp 4, // Grayscale + alpha
+                    6 => if (bit_depth == 8) break :smp 4 else break :smp 8, // RGBA
                     else => return Image.ImageError.Invalid,
                 };
 
@@ -407,6 +409,8 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     var filtered_data = try allocator.alloc(u8, width * height * samples_per_color);
     defer allocator.free(filtered_data);
 
+    std.debug.print("samples_per_color: {}\n", .{samples_per_color});
+
     // The image is interlaced
     if (interlace_method == 1) {
 
@@ -467,15 +471,40 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
             var pixel: Image.Pixel = .{};
             switch (color_type) {
                 0 => {
-                    const val = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
-                    pixel.r = val;
-                    pixel.g = val;
-                    pixel.b = val;
+                    if (bit_depth == 8) {
+                        const val = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
+                        pixel.r = val;
+                        pixel.g = val;
+                        pixel.b = val;
+                    } else if (bit_depth == 16) {
+                        const valh = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
+                        const vall = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 1];
+
+                        const val: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 255);
+                        pixel.r = val;
+                        pixel.g = val;
+                        pixel.b = val;
+                    } else return Image.ImageError.NotImplementedYet;
                 },
                 2 => {
-                    pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                    pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                    pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                    if (bit_depth == 8) {
+                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                    } else if (bit_depth == 16) {
+                        const rh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        const rl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+
+                        const gh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                        const gl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+
+                        const bh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 4];
+                        const bl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 5];
+
+                        pixel.r = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(rh)) << 8 | rl)) / 0xffff) * 255);
+                        pixel.g = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(gh)) << 8 | gl)) / 0xffff) * 255);
+                        pixel.b = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(bh)) << 8 | bl)) / 0xffff) * 255);
+                    } else return Image.ImageError.NotImplementedYet;
                 },
                 3 => {
                     const palette_index = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
@@ -487,17 +516,52 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                     }
                 },
                 4 => {
-                    const val = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
-                    pixel.r = val;
-                    pixel.g = val;
-                    pixel.b = val;
-                    pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                    if (bit_depth == 8) {
+                        const val = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
+                        pixel.r = val;
+                        pixel.g = val;
+                        pixel.b = val;
+                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                    } else if (bit_depth == 16) {
+                        const valh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        const vall = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+
+                        const ah = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                        const al = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+
+                        const val: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 255);
+                        const a: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 255);
+
+                        pixel.r = val;
+                        pixel.g = val;
+                        pixel.b = val;
+                        pixel.a = a;
+                    } else return Image.ImageError.NotImplementedYet;
                 },
                 6 => {
-                    pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                    pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                    pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                    pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                    if (bit_depth == 8) {
+                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                    } else if (bit_depth == 16) {
+                        const rh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
+                        const rl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+
+                        const gh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
+                        const gl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+
+                        const bh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 4];
+                        const bl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 5];
+
+                        const ah = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 6];
+                        const al = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 7];
+
+                        pixel.r = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(rh)) << 8 | rl)) / 0xffff) * 255);
+                        pixel.g = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(gh)) << 8 | gl)) / 0xffff) * 255);
+                        pixel.b = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(bh)) << 8 | bl)) / 0xffff) * 255);
+                        pixel.a = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 255);
+                    } else return Image.ImageError.NotImplementedYet;
                 },
                 else => {},
             }

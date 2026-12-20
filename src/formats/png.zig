@@ -409,8 +409,6 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     var filtered_data = try allocator.alloc(u8, width * height * samples_per_color);
     defer allocator.free(filtered_data);
 
-    std.debug.print("samples_per_color: {}\n", .{samples_per_color});
-
     // The image is interlaced
     if (interlace_method == 1) {
 

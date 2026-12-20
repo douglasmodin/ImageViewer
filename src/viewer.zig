@@ -10,6 +10,8 @@ var background_image_data = @embedFile("resources/checker.png");
 var background_image: Image = undefined;
 var background_texture: ?*sdl.Texture = null;
 
+var icon_image_data = @embedFile("resources/icon.png");
+
 var preferred_background_data: std.ArrayList(Image.Pixel) = undefined;
 var preferred_background_texture: ?*sdl.Texture = null;
 
@@ -48,6 +50,11 @@ fn initApp(io: std.Io, allocator: std.mem.Allocator, file_path: []const u8) !voi
 
     background_image = try Image.loadFromMemory(allocator, background_image_data);
     defer background_image.pixels.deinit(allocator);
+
+    var icon_image = try Image.loadFromMemory(allocator, icon_image_data);
+    defer icon_image.pixels.deinit(allocator);
+
+    const icon_surface = sdl.createSurfaceFrom(icon_image.width, icon_image.height, sdl.PIXELFORMAT_RGBA32, icon_image.pixels.items.ptr, icon_image.width * 4);
 
     const end = std.Io.Clock.real.now(io);
     std.debug.print("Total Loading time: {d}\n", .{@as(f64, @floatFromInt(end.nanoseconds - start.nanoseconds)) / std.time.ns_per_s});
@@ -110,6 +117,8 @@ fn initApp(io: std.Io, allocator: std.mem.Allocator, file_path: []const u8) !voi
     image_rect.y = (window_height - image_rect.h) / 2;
 
     window = sdl.createWindow(window_title, @intFromFloat(window_width), @intFromFloat(window_height), sdl.WINDOW_RESIZABLE);
+
+    _ = sdl.setWindowIcon(window, icon_surface);
 
     renderer = sdl.createRenderer(window, "");
     _ = sdl.setRenderVSync(renderer, 1);

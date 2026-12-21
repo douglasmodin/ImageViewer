@@ -632,7 +632,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                         const al = filtered_data[index + 3];
 
                         val = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 0xFF);
-                        val = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 0xFF);
+                        a = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 0xFF);
                     } else unreachable;
 
                     pixel.r = val;

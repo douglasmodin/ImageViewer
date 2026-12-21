@@ -172,7 +172,8 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     var height: u32 = 0;
     var bit_depth: u8 = 0;
     var color_type: u8 = 0;
-    var samples_per_color: u8 = 4; // Default RGBA
+    var bytes_per_color: u8 = 4; // Default RGBA
+    var samples_per_byte: u8 = 0;
     var compression_method: u8 = 0;
     var filter_method: u8 = 0;
     var interlace_method: u8 = 0;
@@ -213,20 +214,86 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                 height = std.mem.readVarInt(u32, chunk[4..8], .big);
                 bit_depth = chunk[8];
 
-                if (bit_depth != 8 and bit_depth != 16) {
-                    return Image.ImageError.NotImplementedYet;
-                }
-
                 color_type = chunk[9];
 
-                samples_per_color = smp: switch (color_type) {
-                    0 => if (bit_depth == 8) break :smp 1 else break :smp 2, // Grayscale
-                    2 => if (bit_depth == 8) break :smp 3 else break :smp 6, // RGB
-                    3 => break :smp 1, // Palette
-                    4 => if (bit_depth == 8) break :smp 2 else break :smp 4, // Grayscale + alpha
-                    6 => if (bit_depth == 8) break :smp 4 else break :smp 8, // RGBA
+                switch (color_type) {
+                    0 => switch (bit_depth) { // Grayscale
+                        1 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 8;
+                        },
+                        2 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 4;
+                        },
+                        4 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 2;
+                        },
+                        8 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 1;
+                        },
+                        16 => {
+                            bytes_per_color = 2;
+                            samples_per_byte = 1;
+                        },
+                        else => unreachable,
+                    },
+                    2 => switch (bit_depth) { // RGB
+                        8 => {
+                            bytes_per_color = 3;
+                            samples_per_byte = 1;
+                        },
+                        16 => {
+                            bytes_per_color = 6;
+                            samples_per_byte = 1;
+                        },
+                        else => unreachable,
+                    },
+                    3 => switch (bit_depth) { // Palette
+                        1 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 8;
+                        },
+                        2 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 4;
+                        },
+                        4 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 2;
+                        },
+                        8 => {
+                            bytes_per_color = 1;
+                            samples_per_byte = 1;
+                        },
+                        else => unreachable,
+                    },
+                    4 => switch (bit_depth) { // Grayscale + alpha
+                        8 => {
+                            bytes_per_color = 2;
+                            samples_per_byte = 1;
+                        },
+                        16 => {
+                            bytes_per_color = 4;
+                            samples_per_byte = 1;
+                        },
+                        else => unreachable,
+                    },
+                    6 => switch (bit_depth) { // RGBA
+                        8 => {
+                            bytes_per_color = 4;
+                            samples_per_byte = 1;
+                        },
+                        16 => {
+                            bytes_per_color = 8;
+                            samples_per_byte = 1;
+                        },
+                        else => unreachable,
+                    },
                     else => return Image.ImageError.Invalid,
-                };
+                }
 
                 compression_method = chunk[10];
 
@@ -238,7 +305,9 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
 
                 interlace_method = chunk[12];
 
-                if (interlace_method != 0 and interlace_method != 1) return Image.ImageError.NotImplementedYet;
+                if (interlace_method != 0 and interlace_method != 1) return Image.ImageError.Invalid;
+
+                if (interlace_method == 1 and (bit_depth != 8 and bit_depth != 16)) return Image.ImageError.NotImplementedYet;
 
                 raw_data = try .initCapacity(allocator, width * height * 4);
             },
@@ -387,7 +456,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     }
 
     var raw_data_reader = std.Io.Reader.fixed(raw_data.items);
-    var writer = try std.Io.Writer.Allocating.initCapacity(allocator, width * height * samples_per_color + height);
+    var writer = try std.Io.Writer.Allocating.initCapacity(allocator, width * height * bytes_per_color + height);
     defer writer.deinit();
 
     var decompressor: std.compress.flate.Decompress = .init(&raw_data_reader, .zlib, &.{});
@@ -406,7 +475,7 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
     image.pixels = try .initCapacity(allocator, width * height);
     errdefer allocator.free(image.pixels.items);
 
-    var filtered_data = try allocator.alloc(u8, width * height * samples_per_color);
+    var filtered_data = try allocator.alloc(u8, (width / samples_per_byte) * height * bytes_per_color);
     defer allocator.free(filtered_data);
 
     // The image is interlaced
@@ -435,9 +504,9 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                             const y: usize = block_y * 8 + @divTrunc(index, 8);
 
                             if (x > width or y > height) break;
-                            for (0..samples_per_color) |z| {
-                                const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width, samples_per_color, pass);
-                                filtered_data[(x * samples_per_color) + (y * width * samples_per_color) + z] = byte;
+                            for (0..bytes_per_color) |z| {
+                                const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width, bytes_per_color, pass);
+                                filtered_data[(x * bytes_per_color) + (y * width * bytes_per_color) + z] = byte;
                                 b += 1;
                             }
                         }
@@ -446,17 +515,16 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
             }
         }
     } else if (interlace_method == 0) {
-
         // First, filter all rows
         for (0..height) |y| {
-            const row_index = ((y * width) * samples_per_color) + y;
+            const row_index = ((y * (width / samples_per_byte)) * bytes_per_color) + y;
             const filter = data[row_index];
 
-            for (0..width) |x| {
-                for (0..samples_per_color) |z| {
-                    const b = (row_index + 1) + (x * samples_per_color) + z;
-                    const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width, samples_per_color, null);
-                    filtered_data[(x * samples_per_color) + (y * width * samples_per_color) + z] = byte;
+            for (0..width / samples_per_byte) |x| {
+                for (0..bytes_per_color) |z| {
+                    const b = (row_index + 1) + (x * bytes_per_color) + z;
+                    const byte = try filterByte(filtered_data, data[b], filter, z, x, y, width / samples_per_byte, bytes_per_color, null);
+                    filtered_data[(x * bytes_per_color) + (y * (width / samples_per_byte) * bytes_per_color) + z] = byte;
                 }
             }
         }
@@ -467,45 +535,81 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
         for (0..width) |x| {
             // Build pixel from decoded channels
             var pixel: Image.Pixel = .{};
+            const index = @divFloor(x, samples_per_byte) * bytes_per_color + (y * (width / samples_per_byte)) * bytes_per_color;
+
             switch (color_type) {
                 0 => {
-                    if (bit_depth == 8) {
-                        const val = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                    } else if (bit_depth == 16) {
-                        const valh = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 0];
-                        const vall = filtered_data[(x * samples_per_color + (y * width) * samples_per_color) + 1];
+                    var value: u8 = undefined;
 
-                        const val: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 255);
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                    } else return Image.ImageError.NotImplementedYet;
+                    switch (bit_depth) {
+                        1 => {
+                            const val_raw = filtered_data[index];
+                            value = @intFromFloat((@as(f64, @floatFromInt(std.math.shr(u8, val_raw, 1 * (7 - (x % samples_per_byte))) & 0x01)) / 0x01) * 0xFF);
+                        },
+                        2 => {
+                            const val_raw = filtered_data[index];
+                            value = @intFromFloat((@as(f64, @floatFromInt(std.math.shr(u8, val_raw, 2 * (3 - (x % samples_per_byte))) & 0x03)) / 0x03) * 0xFF);
+                        },
+                        4 => {
+                            const val_raw = filtered_data[index];
+                            value = @intFromFloat((@as(f64, @floatFromInt(std.math.shr(u8, val_raw, 4 * (1 - (x % samples_per_byte))) & 0x0F)) / 0x0F) * 0xFF);
+                        },
+                        8 => value = filtered_data[index],
+                        16 => {
+                            const valh = filtered_data[index + 0];
+                            const vall = filtered_data[index + 1];
+
+                            value = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 0xFF);
+                        },
+                        else => unreachable,
+                    }
+
+                    pixel.r = value;
+                    pixel.g = value;
+                    pixel.b = value;
                 },
                 2 => {
-                    if (bit_depth == 8) {
-                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                    } else if (bit_depth == 16) {
-                        const rh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        const rl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                    switch (bit_depth) {
+                        8 => {
+                            pixel.r = filtered_data[index + 0];
+                            pixel.g = filtered_data[index + 1];
+                            pixel.b = filtered_data[index + 2];
+                        },
+                        16 => {
+                            const rh = filtered_data[index + 0];
+                            const rl = filtered_data[index + 1];
 
-                        const gh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                        const gl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                            const gh = filtered_data[index + 2];
+                            const gl = filtered_data[index + 3];
 
-                        const bh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 4];
-                        const bl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 5];
+                            const bh = filtered_data[index + 4];
+                            const bl = filtered_data[index + 5];
 
-                        pixel.r = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(rh)) << 8 | rl)) / 0xffff) * 255);
-                        pixel.g = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(gh)) << 8 | gl)) / 0xffff) * 255);
-                        pixel.b = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(bh)) << 8 | bl)) / 0xffff) * 255);
-                    } else return Image.ImageError.NotImplementedYet;
+                            pixel.r = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(rh)) << 8 | rl)) / 0xFFFF) * 0xFF);
+                            pixel.g = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(gh)) << 8 | gl)) / 0xFFFF) * 0xFF);
+                            pixel.b = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(bh)) << 8 | bl)) / 0xFFFF) * 0xFF);
+                        },
+                        else => unreachable,
+                    }
                 },
                 3 => {
-                    const palette_index = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
+                    const palette_index: u8 = blk: switch (bit_depth) {
+                        1 => {
+                            const val_raw = filtered_data[index];
+                            break :blk std.math.shr(u8, val_raw, 1 * (7 - (x % samples_per_byte))) & 0x01;
+                        },
+                        2 => {
+                            const val_raw = filtered_data[index];
+                            break :blk std.math.shr(u8, val_raw, 2 * (3 - (x % samples_per_byte))) & 0x03;
+                        },
+                        4 => {
+                            const val_raw = filtered_data[index];
+                            break :blk std.math.shr(u8, val_raw, 4 * (1 - (x % samples_per_byte))) & 0x0F;
+                        },
+                        8 => break :blk filtered_data[index],
+                        else => unreachable,
+                    };
+
                     pixel = palette[palette_index];
 
                     // .tRNS Chunk
@@ -514,52 +618,52 @@ pub fn loadPNG(allocator: std.mem.Allocator, reader: *std.Io.Reader) !Image {
                     }
                 },
                 4 => {
+                    var val: u8 = undefined;
+                    var a: u8 = undefined;
+
                     if (bit_depth == 8) {
-                        const val = filtered_data[x * samples_per_color + (y * width * samples_per_color)];
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        val = filtered_data[index];
+                        a = filtered_data[index + 1];
                     } else if (bit_depth == 16) {
-                        const valh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        const vall = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        const valh = filtered_data[index + 0];
+                        const vall = filtered_data[index + 1];
 
-                        const ah = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                        const al = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                        const ah = filtered_data[index + 2];
+                        const al = filtered_data[index + 3];
 
-                        const val: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 255);
-                        const a: u8 = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 255);
+                        val = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(valh)) << 8 | vall)) / 0xffff) * 0xFF);
+                        val = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 0xFF);
+                    } else unreachable;
 
-                        pixel.r = val;
-                        pixel.g = val;
-                        pixel.b = val;
-                        pixel.a = a;
-                    } else return Image.ImageError.NotImplementedYet;
+                    pixel.r = val;
+                    pixel.g = val;
+                    pixel.b = val;
+                    pixel.a = a;
                 },
                 6 => {
                     if (bit_depth == 8) {
-                        pixel.r = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        pixel.g = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
-                        pixel.b = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                        pixel.a = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                        pixel.r = filtered_data[index + 0];
+                        pixel.g = filtered_data[index + 1];
+                        pixel.b = filtered_data[index + 2];
+                        pixel.a = filtered_data[index + 3];
                     } else if (bit_depth == 16) {
-                        const rh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 0];
-                        const rl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 1];
+                        const rh = filtered_data[index + 0];
+                        const rl = filtered_data[index + 1];
 
-                        const gh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 2];
-                        const gl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 3];
+                        const gh = filtered_data[index + 2];
+                        const gl = filtered_data[index + 3];
 
-                        const bh = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 4];
-                        const bl = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 5];
+                        const bh = filtered_data[index + 4];
+                        const bl = filtered_data[index + 5];
 
-                        const ah = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 6];
-                        const al = filtered_data[x * samples_per_color + (y * width * samples_per_color) + 7];
+                        const ah = filtered_data[index + 6];
+                        const al = filtered_data[index + 7];
 
                         pixel.r = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(rh)) << 8 | rl)) / 0xffff) * 255);
                         pixel.g = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(gh)) << 8 | gl)) / 0xffff) * 255);
                         pixel.b = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(bh)) << 8 | bl)) / 0xffff) * 255);
                         pixel.a = @intFromFloat((@as(f64, @floatFromInt(@as(u16, @intCast(ah)) << 8 | al)) / 0xffff) * 255);
-                    } else return Image.ImageError.NotImplementedYet;
+                    } else unreachable;
                 },
                 else => {},
             }
